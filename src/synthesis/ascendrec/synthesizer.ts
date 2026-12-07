@@ -30,6 +30,11 @@ interface CandidateEntry {
   readonly valueVector: readonly ExtendedValue[];
 }
 
+interface NonRecCandidateEntry {
+  readonly term: Term;
+  readonly valueVector: readonly TermValue[];
+}
+
 export class AscendRecSynthesizer {
   constructor(private readonly config: Partial<AscendRecConfig> = {}) {}
 
@@ -197,6 +202,84 @@ export class AscendRecSynthesizer {
           continue;
         }
 
+        const evaluateRecursiveProducts = (
+          lists: readonly (readonly NonRecCandidateEntry[])[],
+          resolvedReturnType: Type,
+        ): boolean =>
+          forEachCartesianProduct(lists, (product) => {
+            phase.productsEvaluated += 1;
+            if (timedOut()) {
+              return false;
+            }
+            const termArgs = product.map((entry) => entry.term);
+            const term = componentTerm(impl.name, termArgs);
+            const valueVector = outputs.map((_, exId) => {
+              const args = product.map((entry) => entry.valueVector[exId]!);
+              if (config.enforceDecreasingMeasure && !argDecrease(args, exId)) {
+                return valueError;
+              }
+              if (!recursiveInvariantOk(args, exId)) {
+                return valueError;
+              }
+              return impl.execute(args);
+            });
+
+            if (config.deleteAllErr && !notAllErr(valueVector)) {
+              phase.prunedAllErr += 1;
+              return true;
+            }
+            const added = state.registerTermAtLevel(cost, resolvedReturnType, term, valueVector);
+            if (added) {
+              const hasUnknown = valueVector.some((v) => v.tag === "unknown");
+              if (hasUnknown) {
+                phase.registeredRec += 1;
+              } else {
+                phase.registeredNonRec += 1;
+              }
+            }
+            return true;
+          });
+
+        if (isRecCall && config.recursiveArgCostMode === "passthrough") {
+          // A recursive call returns goalReturnType, so only the first phase can match it.
+          if (!synBoolAndReturnType || costLeft === 0) {
+            continue;
+          }
+          // An original parameter passed through unchanged in its own slot costs 0.
+          const passthrough: readonly NonRecCandidateEntry[] = impl.inputTypes.map((_, idx) => ({
+            term: varTerm(inputNames[idx]!),
+            valueVector: inputs.map((args) => args[idx]!),
+          }));
+          const slotOptions = (idx: number, c: number): readonly NonRecCandidateEntry[] =>
+            c === 0 ? [passthrough[idx]!] : state.nonRecEntriesOfCostAndType(c, impl.inputTypes[idx]!);
+
+          const chosen: Array<readonly NonRecCandidateEntry[]> = [];
+          let ok = true;
+          const dfs = (idx: number, remaining: number): void => {
+            if (idx === arity) {
+              if (remaining === 0) {
+                ok = evaluateRecursiveProducts(chosen.slice(), impl.returnType);
+              }
+              return;
+            }
+            const minSlotCost = idx === arity - 1 ? remaining : 0;
+            for (let c = minSlotCost; c <= remaining && ok; c += 1) {
+              const options = slotOptions(idx, c);
+              if (options.length === 0) {
+                continue;
+              }
+              chosen.push(options);
+              dfs(idx + 1, remaining - c);
+              chosen.pop();
+            }
+          };
+          dfs(0, costLeft);
+          if (!ok) {
+            return false;
+          }
+          continue;
+        }
+
         const partitionKey = `${arity}:${costLeft}`;
         const partitions = partitionCache.get(partitionKey) ?? divideNumberAsSum(costLeft, arity, 1);
         partitionCache.set(partitionKey, partitions);
@@ -223,40 +306,7 @@ export class AscendRecSynthesizer {
                 continue;
               }
 
-              const completed = forEachCartesianProduct(nonRecCandidates, (product) => {
-                phase.productsEvaluated += 1;
-                if (timedOut()) {
-                  return false;
-                }
-                const termArgs = product.map((entry) => entry.term);
-                const term = componentTerm(impl.name, termArgs);
-                const valueVector = outputs.map((_, exId) => {
-                  const args = product.map((entry) => entry.valueVector[exId]!);
-                  if (config.enforceDecreasingMeasure && !argDecrease(args, exId)) {
-                    return valueError;
-                  }
-                  if (!recursiveInvariantOk(args, exId)) {
-                    return valueError;
-                  }
-                  return impl.execute(args);
-                });
-
-                if (config.deleteAllErr && !notAllErr(valueVector)) {
-                  phase.prunedAllErr += 1;
-                  return true;
-                }
-                const added = state.registerTermAtLevel(cost, resolvedReturnType, term, valueVector);
-                if (added) {
-                  const hasUnknown = valueVector.some((v) => v.tag === "unknown");
-                  if (hasUnknown) {
-                    phase.registeredRec += 1;
-                  } else {
-                    phase.registeredNonRec += 1;
-                  }
-                }
-                return true;
-              });
-              if (!completed) {
+              if (!evaluateRecursiveProducts(nonRecCandidates, resolvedReturnType)) {
                 return false;
               }
               continue;

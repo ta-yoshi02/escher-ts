@@ -8,9 +8,12 @@ import {
   type BaseSynthesisConfig,
 } from "../common/config.js";
 
+export type RecursiveArgCostMode = "passthrough" | "standard";
+
 export interface AscendRecConfig extends BaseSynthesisConfig {
   useReductionRules: boolean;
   onlyForwardSearch: boolean;
+  recursiveArgCostMode: RecursiveArgCostMode;
   onDiagnostics?: ((diagnostics: AscendRecDiagnostics) => void) | null;
 }
 
@@ -79,5 +82,7 @@ export const defaultAscendRecConfig: AscendRecConfig = {
   ...defaultBaseSynthesisConfig,
   useReductionRules: true,
   onlyForwardSearch: false,
+  recursiveArgCostMode: "passthrough",
+  // recursiveArgCostMode: "standard",
   onDiagnostics: null,
 };

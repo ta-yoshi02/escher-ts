@@ -168,4 +168,61 @@ describe("ascendrec synthesizer", () => {
     const relaxed = relaxedSynth.synthesize("f", [], [], tyInt, new Map([["alwaysErr", alwaysErr]]), examples);
     expect(relaxed).not.toBeNull();
   });
+
+  it("assigns cost 0 to passthrough recursive args by default and preserves standard mode", () => {
+    const { isNil, tail } = createLengthComponents();
+    const first = new ComponentImpl(
+      "first",
+      [tyList(tyInt)],
+      tyInt,
+      (args) => {
+        const xs = args[0];
+        return xs?.tag === "list" && xs.elems.length > 0 ? xs.elems[0]! : valueError;
+      },
+    );
+    const add = new ComponentImpl(
+      "add",
+      [tyInt, tyInt],
+      tyInt,
+      (args) => {
+        const a = args[0];
+        const b = args[1];
+        return a?.tag === "int" && b?.tag === "int" ? valueInt(a.value + b.value) : valueError;
+      },
+    );
+    const env = new Map([
+      ["isNil", isNil],
+      ["tail", tail],
+      ["first", first],
+      ["add", add],
+    ]);
+
+    const examples: readonly (readonly [readonly TermValue[], TermValue])[] = [
+      [[valueList([]), valueInt(10)], valueInt(10)],
+      [[valueList([valueInt(3)]), valueInt(10)], valueInt(13)],
+      [[valueList([valueInt(2), valueInt(5)]), valueInt(10)], valueInt(17)],
+    ];
+
+    const passthroughSynth = new AscendRecSynthesizer({
+      maxCost: 6,
+      searchSizeFactor: 3,
+      timeoutMs: 10000,
+      argListCompare: anyArgSmaller,
+    });
+    const ptResult = passthroughSynth.synthesize("sumWith", [tyList(tyInt), tyInt], ["xs", "base"], tyInt, env, examples);
+    expect(ptResult).not.toBeNull();
+    // sumWith(tail(@xs), @base) has cost 1 (call) + 2 (tail(@xs)) + 0 (passthrough @base) = 3 in passthrough mode vs 4 in standard mode.
+    expect(showTerm(ptResult!.program.body)).toContain("sumWith(tail(@xs), @base)");
+
+    const standardSynth = new AscendRecSynthesizer({
+      maxCost: 8,
+      searchSizeFactor: 3,
+      timeoutMs: 10000,
+      argListCompare: anyArgSmaller,
+      recursiveArgCostMode: "standard",
+    });
+    const stdResult = standardSynth.synthesize("sumWith", [tyList(tyInt), tyInt], ["xs", "base"], tyInt, env, examples);
+    expect(stdResult).not.toBeNull();
+    expect(ptResult!.program.cost).toBeLessThan(stdResult!.program.cost);
+  });
 });

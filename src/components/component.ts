@@ -248,7 +248,16 @@ export const recursiveImpl = (
     }
   };
 
-  return new ComponentImpl(name, inputTypes, returnType, (args) => evaluate(args, null, new Set<string>()));
+  return new ComponentImpl(name, inputTypes, returnType, (args) => {
+    try {
+      return evaluate(args, null, new Set<string>());
+    } catch (error) {
+      if (error instanceof RangeError) {
+        return valueError;
+      }
+      throw error;
+    }
+  });
 };
 
 export const nonRecursiveImpl = (

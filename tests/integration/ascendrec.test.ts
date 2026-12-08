@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { anyArgSmaller, ComponentImpl, recursiveImpl } from "../../src/components/component.js";
-import { showTerm, type Term, varTerm } from "../../src/types/term.js";
-import { tyInt, tyList, typeVar } from "../../src/types/type.js";
-import { type TermValue, valueError, valueInt, valueList } from "../../src/types/value.js";
+import { componentTerm, ifTerm, showTerm, type Term, varTerm } from "../../src/types/term.js";
+import { tyBool, tyInt, tyList, typeVar } from "../../src/types/type.js";
+import { type TermValue, valueBool, valueError, valueInt, valueList } from "../../src/types/value.js";
 import { AscendRecSynthesizer } from "../../src/synthesis/ascendrec/synthesizer.js";
 import { createLengthComponents } from "../helpers/length-fixture.js";
 
@@ -224,5 +224,34 @@ describe("ascendrec synthesizer", () => {
     const stdResult = standardSynth.synthesize("sumWith", [tyList(tyInt), tyInt], ["xs", "base"], tyInt, env, examples);
     expect(stdResult).not.toBeNull();
     expect(ptResult!.program.cost).toBeLessThan(stdResult!.program.cost);
+  });
+
+  it("returns valueError instead of throwing RangeError when recursiveImpl overflows the call stack", () => {
+    const isZero = new ComponentImpl("isZero", [tyInt], tyBool, (args) => {
+      const n = args[0];
+      return n?.tag === "int" ? valueBool(n.value === 0) : valueError;
+    });
+    const dec = new ComponentImpl("dec", [tyInt], tyInt, (args) => {
+      const n = args[0];
+      return n?.tag === "int" ? valueInt(n.value - 1) : valueError;
+    });
+    const env = new Map([
+      ["isZero", isZero],
+      ["dec", dec],
+    ]);
+    const body: Term = ifTerm(
+      componentTerm("isZero", [varTerm("n")]),
+      varTerm("n"),
+      componentTerm("countdown", [componentTerm("dec", [varTerm("n")])]),
+    );
+    const impl = recursiveImpl(
+      { name: "countdown", argNames: ["n"], inputTypes: [tyInt], returnType: tyInt },
+      env,
+      anyArgSmaller,
+      body,
+    );
+
+    expect(impl.executeEfficient([valueInt(100000)])).toEqual(valueError);
+    expect(impl.executeEfficient([valueInt(3)])).toEqual(valueInt(0));
   });
 });

@@ -249,9 +249,47 @@ describe("ascendrec synthesizer", () => {
       env,
       anyArgSmaller,
       body,
+      { maxRecursionDepth: Number.POSITIVE_INFINITY },
     );
 
     expect(impl.executeEfficient([valueInt(100000)])).toEqual(valueError);
     expect(impl.executeEfficient([valueInt(3)])).toEqual(valueInt(0));
+  });
+
+  it("rejects recursion deeper than the depth limit without caching the cut-off", () => {
+    const isZero = new ComponentImpl("isZero", [tyInt], tyBool, (args) => {
+      const n = args[0];
+      return n?.tag === "int" ? valueBool(n.value === 0) : valueError;
+    });
+    const dec = new ComponentImpl("dec", [tyInt], tyInt, (args) => {
+      const n = args[0];
+      return n?.tag === "int" ? valueInt(n.value - 1) : valueError;
+    });
+    const env = new Map([
+      ["isZero", isZero],
+      ["dec", dec],
+    ]);
+    // walk(a, b) counts b down to 0, then a down to 0, one call per step.
+    const body: Term = ifTerm(
+      componentTerm("isZero", [varTerm("b")]),
+      ifTerm(
+        componentTerm("isZero", [varTerm("a")]),
+        varTerm("a"),
+        componentTerm("walk", [componentTerm("dec", [varTerm("a")]), varTerm("b")]),
+      ),
+      componentTerm("walk", [varTerm("a"), componentTerm("dec", [varTerm("b")])]),
+    );
+    const impl = recursiveImpl(
+      { name: "walk", argNames: ["a", "b"], inputTypes: [tyInt, tyInt], returnType: tyInt },
+      env,
+      anyArgSmaller,
+      body,
+      { maxRecursionDepth: 10 },
+    );
+
+    // walk(5, 8) needs 15 nested calls and passes through walk(5, 0) on the way.
+    expect(impl.executeEfficient([valueInt(5), valueInt(8)])).toEqual(valueError);
+    // Evaluated on its own, walk(5, 0) needs 6 calls; the earlier cut-off must not be reused.
+    expect(impl.executeEfficient([valueInt(5), valueInt(0)])).toEqual(valueInt(0));
   });
 });

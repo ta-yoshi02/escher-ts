@@ -187,7 +187,14 @@ export interface ComponentSignature {
 export interface RecursiveExecutionOptions {
   readonly enforceDecreasingMeasure?: boolean;
   readonly invariantArgIndices?: readonly number[];
+  readonly maxRecursionDepth?: number;
 }
+
+// Nested recursive calls allowed while evaluating one candidate. A measure on integer arguments admits
+// candidates that recurse once per unit of a large value; cutting them off here rejects them early.
+export const defaultMaxRecursionDepth = 256;
+
+class RecursionDepthExceeded extends Error {}
 
 export const recursiveImpl = (
   signature: ComponentSignature,
@@ -200,6 +207,7 @@ export const recursiveImpl = (
   const buffer = new Map<string, TermValue>();
   const enforceDecreasingMeasure = options.enforceDecreasingMeasure ?? true;
   const invariantArgIndices = options.invariantArgIndices ?? [];
+  const maxRecursionDepth = options.maxRecursionDepth ?? defaultMaxRecursionDepth;
 
   const keyOf = (args: readonly TermValue[]): string => JSON.stringify(args);
 
@@ -238,6 +246,10 @@ export const recursiveImpl = (
     const newMap = new Map(compMap);
     newMap.set(name, recursiveComp);
 
+    // Thrown rather than returned, so that no caller caches the cut-off as this argument's value.
+    if (inProgress.size >= maxRecursionDepth) {
+      throw new RecursionDepthExceeded();
+    }
     inProgress.add(key);
     try {
       const out = executeTerm(makeScopedResolver(argNames, args), newMap, body);
@@ -252,7 +264,7 @@ export const recursiveImpl = (
     try {
       return evaluate(args, null, new Set<string>());
     } catch (error) {
-      if (error instanceof RangeError) {
+      if (error instanceof RangeError || error instanceof RecursionDepthExceeded) {
         return valueError;
       }
       throw error;
